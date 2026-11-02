@@ -3,7 +3,6 @@ package services;
 import models.Pomodoro;
 import models.Task;
 
-import org.springframework.stereotype.Service;
 
 import java.sql.*;
 import java.time.LocalDateTime;
@@ -15,7 +14,6 @@ import java.util.Optional;
  * PostgresPomodoroDAO - PostgreSQL-backed pomodoro repository with user isolation.
  * All queries are filtered by user_id to ensure data isolation between clients.
  */
-@Service
 public class PostgresPomodoroDAO {
     private final String url;
     private final String user;

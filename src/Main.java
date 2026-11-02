@@ -71,7 +71,6 @@ public class Main extends Application {
         LoginView loginView = new LoginView(userService);
         Scene loginScene = new Scene(loginView, 760, 760);
         loginScene.setFill(Color.TRANSPARENT);
-        loginScene.getStylesheets().add("style.css");
 
         stage.initStyle(StageStyle.TRANSPARENT);
         stage.setTitle("Chronos");
@@ -140,9 +139,8 @@ public class Main extends Application {
         }
 
         mainView = new MainView(selectedUser, taskService, userService, pomodoroService, storage, settingsService, categoryService, tagService, postgresUserDAO, this::logout_and_relogin);
-        Scene mainScene = new Scene(mainView, 760, 760);
+        Scene         mainScene = new Scene(mainView, 760, 760);
         mainScene.setFill(null);
-        mainScene.getStylesheets().add("style.css");
         stage.setScene(mainScene);
         stage.centerOnScreen();
     }
@@ -164,7 +162,6 @@ public class Main extends Application {
         LoginView loginView = new LoginView(userService);
         Scene loginScene = new Scene(loginView, 760, 760);
         loginScene.setFill(Color.TRANSPARENT);
-        loginScene.getStylesheets().add("style.css");
 
         Stage stage = (Stage) mainView.getScene().getWindow();
         stage.setScene(loginScene);
