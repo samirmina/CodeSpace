@@ -73,6 +73,11 @@ public class WebController {
 
     // ============ LOGIN / USER SELECTION ============
 
+    @GetMapping("/")
+    public String root() {
+        return "redirect:/login";
+    }
+
     @GetMapping("/login")
     public String login(HttpSession session, Model model) {
         if (isAuthenticated(session)) {
