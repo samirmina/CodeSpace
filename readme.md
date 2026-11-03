@@ -1,153 +1,108 @@
 # Chronos
 
-Chronos is a Java 21/JavaFX 21 desktop Pomodoro and task manager with a watch-style interface, per-user JSON persistence, reports, session history, role-filtered settings, and optional PostgreSQL user synchronization.
+Chronos is a Java 21 Pomodoro & Task Manager — a Spring Boot web application with a JavaFX rendering layer. All HTML is generated programmatically in Java; there are no Thymeleaf templates, HTML files, or CSS files in the repository. The entire UI is rendered by Java code.
 
-## Included functionality
+## Features
 
-- Circular timer with task selection, custom duration, pause/reset, notification, and completion dialog
-- Task CRUD with priority, status, tags, due dates, assignment, and session-storage preference
-- User CRUD and task assignment
-- Role-filtered settings
-- Task/session reports and text export
-- Session history and productivity views
-- Shared JSON user registry plus per-user data files
-- Optional PostgreSQL user-registry synchronization
-- Separate JavaFX and CLI PostgreSQL user-management tool under `user-creator/`
+- **Pomodoro timer** — task selection, custom duration, pause/reset/complete, session tracking
+- **Task management** — CRUD with priority, status, tags, due dates, user assignment, session-storage preference
+- **User management** — CRUD, roles (Admin/Developer/Manager), role-based settings visibility
+- **Sessions** — pomodoro session history and active session tracking
+- **Reports** — task statistics, completion rates, top performers, status breakdown
+- **Settings** — theme, default duration, notification sound, auto-start, show-all-tasks, daily focus goal
+- **Multi-user** — session-scoped authentication, per-user data isolation
+- **PostgreSQL** — optional persistent storage via Neon or any PostgreSQL database
 
-## Project layout
+## Tech Stack
 
-```text
+- Java 21
+- Spring Boot 3.3 (web layer)
+- Thymeleaf-free — all views generated in Java via `HtmlRenderer`
+- PostgreSQL (Neon or self-hosted)
+- Maven 3.9+
+- Docker (Dockerfile + docker-compose for app + Postgres)
+
+## Project Layout
+
+```
 .
-├── architecture.md
-├── readme.md
-├── DECISION_LOG.md
-├── SESSION_STATE.json
-├── data_users.json
-├── data_1.json
-├── lib/
-│   └── junit-platform-console-standalone-1.11.4.jar
+├── README.md                    ← this file
+├── pom.xml                      ← Maven build
+├── docker/Dockerfile            ← Docker build for Spring Boot web app
+├── docker/docker-compose.yml    ← app + Postgres containers
 ├── src/
-│   ├── Main.java
-│   ├── jfx/
-│   ├── models/
-│   ├── services/
-│   └── utils/
-├── test/
-│   ├── models/
-│   └── services/
-└── user-creator/
-    ├── compile.bat
-    ├── run.bat
-    ├── run-cli.bat
-    └── src/main/java/com/chronos/usercrud/
+│   ├── Main.java                ← JavaFX desktop entry point
+│   ├── web/
+│   │   ├── ChronosWebApplication.java   ← Spring Boot entry point
+│   │   ├── controller/
+│   │   │   └── WebController.java       ← all UI routes, HTML via renderer
+│   │   └── renderer/
+│   │       └── HtmlRenderer.java        ← programmatic HTML + inline CSS
+│   ├── jfx/                       ← JavaFX desktop GUI views
+│   ├── models/                    ← data models (User, Task, Pomodoro, etc.)
+│   ├── services/                  ← business logic (TaskService, UserService, etc.)
+│   └── utils/                     ← file storage helpers
+├── test/                          ← JUnit 5 tests (156 tests)
+└── .gitignore
 ```
 
-## Current workspace status
+## Build & Run
 
-This is a source snapshot, not a self-contained runnable project:
-
-- No Maven, Gradle, Make, or main-application build/run script exists.
-- JavaFX 21 and the PostgreSQL JDBC driver are not bundled.
-- The current environment has no `java` or `javac` command.
-- `user-creator/*.bat` scripts contain Windows-specific absolute paths from another machine.
-- `.replit` declares `nodejs-20`, which does not match the Java/JavaFX application.
-- Compiled `.class` files coexist with source files; some have no corresponding `.java` source.
-
-See `DECISION_LOG.md` for evidence and prioritized discrepancies.
-
-## Requirements
-
-- JDK 21
-- JavaFX 21 SDK
-- PostgreSQL JDBC driver, if database synchronization is required
-- PostgreSQL at `localhost:5432` with database `chronos`, if database synchronization is required
-- Run from the workspace root so relative data and resource paths resolve correctly
-
-The DAO uses hard-coded database credentials (`src/services/PostgresUserDAO.java:15-24`). Replace them with environment/configuration before production use.
-
-## Manual build
-
-These commands are inferred from the source layout and the separate `user-creator` scripts because no main build script exists:
+### Local (Maven)
 
 ```bash
-export JAVA_HOME=/path/to/jdk-21
-export JAVAFX_HOME=/path/to/javafx-sdk-21.0.2
-export PG_JDBC=/path/to/postgresql-42.7.5.jar
+# Compile
+mvn compile
 
-mkdir -p out
-"$JAVA_HOME/bin/javac" \
-  --module-path "$JAVAFX_HOME/lib" \
-  --add-modules javafx.controls,javafx.graphics,javafx.base \
-  -cp "$PG_JDBC" \
-  -d out \
-  src/Main.java \
-  src/models/*.java \
-  src/services/*.java \
-  src/utils/*.java \
-  src/jfx/*.java
+# Run tests (156 tests)
+mvn test
+
+# Run Spring Boot web app
+mvn spring-boot:run
 ```
 
-Do not compile `src/**/*.class` files. Use Java source as the source of truth.
+The web app starts on `http://localhost:8080`.
 
-## Manual run
+### Docker
 
 ```bash
-"$JAVA_HOME/bin/java" \
-  --module-path "$JAVAFX_HOME/lib" \
-  --add-modules javafx.controls,javafx.graphics,javafx.base \
-  -cp "out:$PG_JDBC" \
-  Main
+# Build and run with PostgreSQL
+docker-compose up --build
 ```
 
-If PostgreSQL is unavailable, startup continues using JSON users because DAO SQL errors are swallowed.
+The web app is available on port 8080, Postgres on 5433.
 
-## Tests
+## Pages
 
-The repository contains 11 test source files and 156 JUnit test methods. Compile tests against `out`, then run them with the bundled console launcher:
+| Route | Description |
+|-------|-------------|
+| `/` | Home / landing page |
+| `/login` | User selection |
+| `/timer` | Pomodoro timer dashboard |
+| `/tasks` | Task management |
+| `/users` | User administration |
+| `/sessions` | Pomodoro session history |
+| `/reports` | Reports and statistics |
+| `/settings` | Application settings |
+| `/logout` | Sign out |
+
+## Environment Variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DB_URL` | `jdbc:postgresql://localhost:5432/chronos` | PostgreSQL connection URL |
+| `DB_USER` | `chronos` | Database user |
+| `DB_PASSWORD` | `chronos` | Database password |
+| `SPRING_PROFILES_ACTIVE` | — | Set to `production` for deploy |
+
+## Testing
 
 ```bash
-mkdir -p test-out
-"$JAVA_HOME/bin/javac" \
-  -cp "out:lib/junit-platform-console-standalone-1.11.4.jar" \
-  -d test-out \
-  test/models/*.java \
-  test/services/*.java
-
-"$JAVA_HOME/bin/java" \
-  -jar lib/junit-platform-console-standalone-1.11.4.jar \
-  --class-path "out:test-out" \
-  --scan-class-path test-out
+mvn test
 ```
 
-Tests cover models and core services only. JSON persistence, database access, migration, resource loading, and all JavaFX views are untested.
+156 tests cover models and core services.
 
-## Data model
+## Architecture
 
-- `data_users.json`: shared user registry.
-- `data_<userId>.json`: settings, tasks, stored Pomodoro records, and categories for one user.
-- `data.json`: legacy unified format. Migration is skipped whenever `data_users.json` exists, even if the registry is empty (`src/services/JsonStorage.java:42-55`).
-- `src/data.json`: duplicate legacy-format file that is not used when the process runs from the workspace root.
-
-A task's `storeSessions` flag suppresses session increments and disk persistence when a timer completes (`src/jfx/PomodoroView.java:449-464`, `src/services/JsonStorage.java:121-127`). Sessions and reports filter non-stored tasks while reading data (`src/jfx/SessionsView.java:358-374`, `src/jfx/ReportView.java:137-174`).
-
-## Known discrepancies
-
-- Guest users can open the Users tab and retain add/delete controls (`src/jfx/MainView.java:243-248`, `src/jfx/UserView.java:75-109,127-171`).
-- Task completion does not increment the assigned user's completion counter.
-- `TaskService.sort_by_priority()` sorts `LOW` to `URGENT`, contrary to its “URGENT first” comment (`src/services/TaskService.java:194-198`).
-- “Urgent incomplete” includes cancelled tasks (`src/services/TaskService.java:181-190`).
-- `completedAt` is displayed but not serialized by `JsonStorage` (`src/jfx/TaskView.java:349-357`, `src/services/JsonStorage.java:223-257,388-441`).
-- Shared mutable category state in `JsonStorage` can cross user boundaries.
-- Most `AppSettings` values are persisted but not enforced by runtime behavior.
-- `SettingsService.validate()` is never called.
-- `ReportView` and timer aggregates do not consistently filter `storeSessions == false` records.
-- `plan_storeSessions_fix.md` is stale: its proposed timer fix is already present in source.
-- Stale `.class` files, including orphan classes without source, exist under `src/`.
-- `src/jfx/UserView.java.bak` is incompatible with current constructors.
-- Runtime resources are loaded relative to the working directory rather than as classpath resources.
-
-## Documentation
-
-- `architecture.md`: system structure, data flow, modules, persistence, and runtime model.
-- `DECISION_LOG.md`: evidence-backed discrepancy and decision register.
-- `SESSION_STATE.json`: machine-readable scan and project state.
+The project is **100% Java**. There are no HTML, CSS, or JavaScript files. All UI rendering is done programmatically by `HtmlRenderer`, which builds HTML strings with inline CSS directly in Java code. The Spring Boot `WebController` maps HTTP routes to renderer methods, returning `text/html` responses.
