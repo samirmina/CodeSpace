@@ -37,17 +37,11 @@ public class Pomodoro {
     // Get pomodoro ID - returns unique identifier
     public int get_id() { return id; }
 
-    // Standard JavaBean getter for Thymeleaf compatibility
-    public int getId() { return id; }
-
     // Set pomodoro ID - updates pomodoro identifier
     public void set_id(int id) { this.id = id; }
 
     // Get task ID - returns associated task identifier
     public int get_task_id() { return taskId; }
-
-    // Standard JavaBean getter for Thymeleaf compatibility
-    public int getTaskId() { return taskId; }
 
     // Set task ID - updates associated task
     public void set_task_id(int taskId) { this.taskId = taskId; }
@@ -55,26 +49,17 @@ public class Pomodoro {
     // Get task name - returns name of associated task
     public String get_task_name() { return taskName; }
 
-    // Standard JavaBean getter for Thymeleaf compatibility
-    public String getTaskName() { return taskName; }
-
     // Set task name - updates associated task name
     public void set_task_name(String taskName) { this.taskName = taskName; }
 
     // Get duration in minutes - returns session length
     public int get_duration_minutes() { return durationMinutes; }
 
-    // Standard JavaBean getter for Thymeleaf compatibility
-    public int getDurationMinutes() { return durationMinutes; }
-
     // Set duration in minutes - updates session length
     public void set_duration_minutes(int durationMinutes) { this.durationMinutes = durationMinutes; }
 
     // Get completed sessions count - returns number of finished sessions
     public int get_completed_sessions() { return completedSessions; }
-
-    // Standard JavaBean getter for Thymeleaf compatibility
-    public int getCompletedSessions() { return completedSessions; }
 
     // Set completed sessions count - updates session counter directly
     public void set_completed_sessions(int completedSessions) {
@@ -84,9 +69,6 @@ public class Pomodoro {
     // Get last session date - returns timestamp of last completed session
     public LocalDateTime get_last_session_date() { return lastSessionDate; }
 
-    // Standard JavaBean getter for Thymeleaf compatibility
-    public LocalDateTime getLastSessionDate() { return lastSessionDate; }
-
     // Set last session date - updates timestamp of last completed session
     public void set_last_session_date(LocalDateTime lastSessionDate) {
         this.lastSessionDate = lastSessionDate;
@@ -94,9 +76,6 @@ public class Pomodoro {
 
     // Check if session is active - returns true if currently running
     public boolean is_active() { return isActive; }
-
-    // Standard JavaBean getter for Thymeleaf compatibility
-    public boolean isActive() { return isActive; }
 
     // Set active state - marks session as running or stopped
     public void set_active(boolean active) { 
@@ -109,9 +88,6 @@ public class Pomodoro {
     // Get session start time - returns when session was started
     public LocalDateTime get_started_at() { return startedAt; }
 
-    // Standard JavaBean getter for Thymeleaf compatibility
-    public LocalDateTime getStartedAt() { return startedAt; }
-
     // Set session start time - marks when session was started
     public void set_started_at(LocalDateTime startedAt) {
         this.startedAt = startedAt;
@@ -120,14 +96,8 @@ public class Pomodoro {
     // Get session history - returns list of completed session timestamps
     public List<LocalDateTime> get_session_history() { return sessionHistory; }
 
-    // Standard JavaBean getter for Thymeleaf compatibility
-    public List<LocalDateTime> getSessionHistory() { return sessionHistory; }
-
     // Get session durations - returns list of actual minutes for each completed session
     public List<Integer> get_session_durations() { return sessionDurations; }
-
-    // Standard JavaBean getter for Thymeleaf compatibility
-    public List<Integer> getSessionDurations() { return sessionDurations; }
 
     // Get total focus time in minutes - returns sum of actual completed session durations
     public int get_total_focus_time_minutes() {
@@ -139,21 +109,11 @@ public class Pomodoro {
         return total;
     }
 
-    // Standard JavaBean getter for Thymeleaf compatibility
-    public int getTotalFocusTimeMinutes() {
-        return get_total_focus_time_minutes();
-    }
-
     // Get elapsed time in seconds - returns seconds since session started
     public int get_elapsed_time_seconds() {
         if (startedAt == null || !isActive) return 0;
         long seconds = java.time.Duration.between(startedAt, LocalDateTime.now()).getSeconds();
         return (int) seconds;
-    }
-
-    // Standard JavaBean getter for Thymeleaf compatibility
-    public int getElapsedTimeSeconds() {
-        return get_elapsed_time_seconds();
     }
 
     // Get remaining time in seconds - returns seconds left in current session
@@ -163,19 +123,9 @@ public class Pomodoro {
         return Math.max(0, totalSeconds - elapsed);
     }
 
-    // Standard JavaBean getter for Thymeleaf compatibility
-    public int getRemainingTimeSeconds() {
-        return get_remaining_time_seconds();
-    }
-
     // Check if session is complete - returns true if duration has passed
     public boolean is_session_complete() {
         return get_remaining_time_seconds() <= 0;
-    }
-
-    // Standard JavaBean getter for Thymeleaf compatibility
-    public boolean isSessionComplete() {
-        return is_session_complete();
     }
 
     // Increment session counter - called when pomodoro session completes

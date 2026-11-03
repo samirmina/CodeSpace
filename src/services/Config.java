@@ -17,12 +17,8 @@ public class Config {
     private static final Properties props = new Properties();
     private static boolean loaded = false;
 
-    // Default values
-    private static final String DEFAULT_DB_URL = "jdbc:postgresql://localhost:5432/chronos";
-    private static final String DEFAULT_DB_USER = "postgres";
-    private static final String DEFAULT_DB_PASSWORD = "postgres";
-    private static final String DEFAULT_DATA_DIR = ".";
-    private static final String DEFAULT_AUTO_SAVE_INTERVAL = "30";
+    // No hardcoded defaults - all values must come from environment variables
+    // or config.properties file
 
     static {
         load();
@@ -41,22 +37,22 @@ public class Config {
                     props.load(in);
                 }
             } catch (IOException ex) {
-                // Use defaults
+                // No config file found, environment variables must be set
             }
         }
 
-        // Environment variables and system properties override file config
+        // Environment variables override file config
         // Check env vars first, then system properties
-        setIfPresent("db.url", "DB_URL", DEFAULT_DB_URL);
-        setIfPresent("db.user", "DB_USER", DEFAULT_DB_USER);
-        setIfPresent("db.password", "DB_PASSWORD", DEFAULT_DB_PASSWORD);
-        setIfPresent("app.data.dir", "APP_DATA_DIR", DEFAULT_DATA_DIR);
-        setIfPresent("app.auto.save.interval", "APP_AUTO_SAVE_INTERVAL", DEFAULT_AUTO_SAVE_INTERVAL);
+        setIfPresent("db.url", "DB_URL");
+        setIfPresent("db.user", "DB_USER");
+        setIfPresent("db.password", "DB_PASSWORD");
+        setIfPresent("app.data.dir", "APP_DATA_DIR");
+        setIfPresent("app.auto.save.interval", "APP_AUTO_SAVE_INTERVAL");
 
         loaded = true;
     }
 
-    private static void setIfPresent(String propKey, String envKey, String defaultValue) {
+    private static void setIfPresent(String propKey, String envKey) {
         String envVal = System.getenv(envKey);
         if (envVal != null && !envVal.isEmpty()) {
             props.setProperty(propKey, envVal);
@@ -64,30 +60,40 @@ public class Config {
             String sysVal = System.getProperty(propKey);
             if (sysVal != null && !sysVal.isEmpty()) {
                 props.setProperty(propKey, sysVal);
-            } else if (!props.containsKey(propKey)) {
-                props.setProperty(propKey, defaultValue);
             }
         }
     }
 
     public static String getDbUrl() {
-        return props.getProperty("db.url", DEFAULT_DB_URL);
+        String url = props.getProperty("db.url");
+        if (url == null || url.isEmpty()) {
+            throw new IllegalStateException("DB_URL environment variable is required but not set");
+        }
+        return url;
     }
 
     public static String getDbUser() {
-        return props.getProperty("db.user", DEFAULT_DB_USER);
+        String user = props.getProperty("db.user");
+        if (user == null || user.isEmpty()) {
+            throw new IllegalStateException("DB_USER environment variable is required but not set");
+        }
+        return user;
     }
 
     public static String getDbPassword() {
-        return props.getProperty("db.password", DEFAULT_DB_PASSWORD);
+        String password = props.getProperty("db.password");
+        if (password == null || password.isEmpty()) {
+            throw new IllegalStateException("DB_PASSWORD environment variable is required but not set");
+        }
+        return password;
     }
 
     public static String getDataDir() {
-        return props.getProperty("app.data.dir", DEFAULT_DATA_DIR);
+        return props.getProperty("app.data.dir", ".");
     }
 
     public static int getAutoSaveInterval() {
-        String val = props.getProperty("app.auto.save.interval", DEFAULT_AUTO_SAVE_INTERVAL);
+        String val = props.getProperty("app.auto.save.interval", "30");
         try {
             return Integer.parseInt(val);
         } catch (NumberFormatException e) {

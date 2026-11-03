@@ -1,76 +1,68 @@
--- Chronos PostgreSQL Schema (Multi-User)
--- Run with: psql -d chronos -f schema.sql
+-- Chronos PostgreSQL Schema
+-- Run this on a fresh Neon PostgreSQL database before starting the application
 
 -- Users table
 CREATE TABLE IF NOT EXISTS users (
-    id BIGSERIAL PRIMARY KEY,
-    name VARCHAR(255) NOT NULL,
-    email VARCHAR(255) NOT NULL UNIQUE,
-    role VARCHAR(50) NOT NULL CHECK (role IN ('ADMIN', 'MANAGER', 'DEVELOPER')),
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL DEFAULT 'DEVELOPER',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- Tasks table (user-scoped)
+-- Tasks table
 CREATE TABLE IF NOT EXISTS tasks (
-    id BIGSERIAL PRIMARY KEY,
-    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    title VARCHAR(255) NOT NULL,
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
     description TEXT,
-    priority VARCHAR(50) NOT NULL DEFAULT 'LOW',
-    status VARCHAR(50) NOT NULL DEFAULT 'PENDING',
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    due_date TIMESTAMP,
-    completed_at TIMESTAMP,
+    priority TEXT NOT NULL DEFAULT 'MEDIUM',
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    due_date TIMESTAMP WITH TIME ZONE,
+    completed_at TIMESTAMP WITH TIME ZONE,
     completion_time_minutes INTEGER DEFAULT 0,
-    assigned_user_id BIGINT REFERENCES users(id),
-    category_id BIGINT,
+    assigned_user_id INTEGER DEFAULT -1,
+    category_id INTEGER DEFAULT -1,
     store_sessions BOOLEAN DEFAULT TRUE,
     tags TEXT[] DEFAULT '{}'
 );
 
--- Pomodoros table (user-scoped)
+-- Pomodoros table
 CREATE TABLE IF NOT EXISTS pomodoros (
-    id BIGSERIAL PRIMARY KEY,
-    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    task_id BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    task_name VARCHAR(255) NOT NULL,
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    task_id INTEGER NOT NULL,
+    task_name TEXT NOT NULL,
     duration_minutes INTEGER NOT NULL DEFAULT 25,
     completed_sessions INTEGER DEFAULT 0,
-    last_session_date TIMESTAMP,
+    last_session_date TIMESTAMP WITH TIME ZONE,
     is_active BOOLEAN DEFAULT FALSE,
-    started_at TIMESTAMP
+    started_at TIMESTAMP WITH TIME ZONE
 );
 
--- Categories table (user-scoped)
+-- Categories table
 CREATE TABLE IF NOT EXISTS categories (
-    id BIGSERIAL PRIMARY KEY,
-    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    name VARCHAR(255) NOT NULL,
-    description TEXT
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    description TEXT DEFAULT ''
 );
 
--- Tags table (user-scoped)
+-- Tags table
 CREATE TABLE IF NOT EXISTS tags (
-    id BIGSERIAL PRIMARY KEY,
-    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    name VARCHAR(255) NOT NULL,
-    color VARCHAR(50) DEFAULT '#3498DB'
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT '#3498DB'
 );
 
--- Indexes for user-scoped queries
-CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
-CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
+-- Indexes for common queries
 CREATE INDEX IF NOT EXISTS idx_tasks_user_id ON tasks(user_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_assigned_user_id ON tasks(assigned_user_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_pomodoros_user_id ON pomodoros(user_id);
 CREATE INDEX IF NOT EXISTS idx_pomodoros_task_id ON pomodoros(task_id);
 CREATE INDEX IF NOT EXISTS idx_categories_user_id ON categories(user_id);
 CREATE INDEX IF NOT EXISTS idx_tags_user_id ON tags(user_id);
-
--- Insert default users for testing
-INSERT INTO users (name, email, role, created_at, updated_at) VALUES
-    ('Admin User', 'admin@chronos.local', 'ADMIN', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('Dev User', 'dev@chronos.local', 'DEVELOPER', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-    ('Manager User', 'manager@chronos.local', 'MANAGER', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-ON CONFLICT (email) DO NOTHING;
