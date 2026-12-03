@@ -5,55 +5,34 @@ import models.Task;
 import org.springframework.stereotype.Component;
 
 
-import java.sql.*;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicBoolean;
+import javax.sql.DataSource;
 
 /**
  * PostgresPomodoroDAO - PostgreSQL-backed pomodoro repository with user isolation.
  * All queries are filtered by user_id to ensure data isolation between clients.
+ * Uses a pooled DataSource for connection reuse.
  */
 @Component
 public class PostgresPomodoroDAO {
-    private volatile String url;
-    private volatile String user;
-    private volatile String password;
-    private final AtomicBoolean initialized = new AtomicBoolean(false);
+    private final DataSource dataSource;
 
-    public PostgresPomodoroDAO() {
-        // Defer DB connection - credentials loaded lazily on first use
-    }
-
-    public PostgresPomodoroDAO(String url, String user, String password) {
-        this.url = url;
-        this.user = user;
-        this.password = password;
-        loadDriver();
-    }
-
-    private void loadDriver() {
-        try {
-            Class.forName("org.postgresql.Driver");
-        } catch (ClassNotFoundException e) {
-            System.err.println("PostgreSQL JDBC driver not found: " + e.getMessage());
-        }
+    public PostgresPomodoroDAO(DataSource dataSource) {
+        this.dataSource = dataSource;
     }
 
     private Connection getConnection() throws SQLException {
-        ensureInitialized();
-        return DriverManager.getConnection(url, user, password);
-    }
-
-    private void ensureInitialized() {
-        if (initialized.compareAndSet(false, true)) {
-            this.url = Config.getDbUrl();
-            this.user = Config.getDbUser();
-            this.password = Config.getDbPassword();
-            loadDriver();
-        }
+        return dataSource.getConnection();
     }
 
     public List<Pomodoro> getAllPomodorosByUser(long userId) {
@@ -71,6 +50,7 @@ public class PostgresPomodoroDAO {
                 Pomodoro p = new Pomodoro(
                     (int) rs.getLong("id"),
                     (int) rs.getLong("task_id"),
+                    (int) rs.getLong("user_id"),
                     rs.getString("task_name"),
                     rs.getInt("duration_minutes")
                 );
@@ -223,6 +203,7 @@ public class PostgresPomodoroDAO {
         Pomodoro p = new Pomodoro(
             (int) rs.getLong("id"),
             (int) rs.getLong("task_id"),
+            (int) rs.getLong("user_id"),
             rs.getString("task_name"),
             rs.getInt("duration_minutes")
         );

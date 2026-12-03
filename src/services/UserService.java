@@ -1,19 +1,18 @@
 package services;
-
 import models.Role;
 import models.Task;
 import models.User;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * UserService - manages all user operations including CRUD and role filtering.
- * Supports both in-memory (JavaFX) and PostgreSQL-backed (web) operation modes.
+ * PostgreSQL is the source of truth for the web mode; an in-memory read-through
+ * cache is kept for fast lookups. JavaFX mode uses in-memory only.
  */
 @Service
 public class UserService {
@@ -28,7 +27,7 @@ public class UserService {
         this.usePostgres = false;
     }
 
-    // Constructor with PostgreSQL DAO for web app
+    // Constructor with PostgreSQL DAO for web app - Postgres is the source of truth
     public UserService(PostgresUserDAO postgresUserDAO) {
         this.postgresUserDAO = postgresUserDAO;
         this.usePostgres = true;
@@ -51,50 +50,108 @@ public class UserService {
         }
     }
 
-    // Create new user - validates input, stores in PostgreSQL and memory
+    // Refresh in-memory user cache from PostgreSQL - allows replicas to resync after writes on another instance
+    public void refreshFromDatabase() {
+        if (!usePostgres) return;
+        users.clear();
+        idGenerator.set(1);
+        loadFromDatabase();
+    }
+
+    // Create new user - writes to PostgreSQL first, then updates memory cache
+    @Transactional
     public User create_user(String name, String email, Role role) {
         if (name == null || name.trim().isEmpty()) {
             throw new IllegalArgumentException("Name cannot be empty");
         }
-        if (email == null || !email.contains("@")) {
+        if (email == null || !email.contains("@") || email.indexOf('@') == 0
+            || email.lastIndexOf('@') == email.length() - 1) {
             throw new IllegalArgumentException("Invalid email");
         }
 
-        int id = idGenerator.getAndIncrement();
-        User user = new User(id, name.trim(), email.trim(), role);
-        users.put(id, user);
-
-        // Persist to PostgreSQL if enabled
         if (usePostgres) {
+            // Check for existing user by email in database
+            User existing = postgresUserDAO.getUserByEmail(email.trim());
+            if (existing != null) {
+                users.put(existing.get_id(), existing);
+                if (existing.get_id() >= idGenerator.get()) {
+                    idGenerator.set(existing.get_id() + 1);
+                }
+                return existing;
+            }
+
+            // Generate ID and persist to PostgreSQL
+            int id = idGenerator.getAndIncrement();
+            User user = new User(id, name.trim(), email.trim(), role);
             try {
                 postgresUserDAO.createUser(user);
             } catch (Exception e) {
                 System.err.println("⚠ Failed to persist user to PostgreSQL: " + e.getMessage());
-                users.remove(id);
                 idGenerator.decrementAndGet();
                 throw new RuntimeException("Failed to create user in database");
             }
+            // Re-key the in-memory cache by the DB-assigned SERIAL id so the
+            // map key matches user.get_id() and reloads from other instances stay consistent.
+            users.remove(id);
+            users.put(user.get_id(), user);
+            System.out.println("✓ User created: " + user);
+            return user;
+        } else {
+            int id = idGenerator.getAndIncrement();
+            User user = new User(id, name.trim(), email.trim(), role);
+            users.put(id, user);
+            System.out.println("✓ User created: " + user);
+            return user;
         }
-
-        System.out.println("✓ User created: " + user);
-        return user;
     }
 
-    // Get user by ID - returns user or throws exception if not found
+    // Get user by ID - read-through cache: memory first, then PostgreSQL
     public User get_user(int id) {
         User user = users.get(id);
-        if (user == null) {
-            throw new IllegalArgumentException("User not found: " + id);
+        if (user != null) {
+            return user;
         }
-        return user;
+        if (usePostgres) {
+            try {
+                User dbUser = postgresUserDAO.getUserById(id);
+                if (dbUser != null) {
+                    users.put(id, dbUser);
+                    if (id >= idGenerator.get()) {
+                        idGenerator.set(id + 1);
+                    }
+                    return dbUser;
+                }
+            } catch (Exception e) {
+                System.err.println("⚠ Failed to fetch user from PostgreSQL: " + e.getMessage());
+            }
+        }
+        throw new IllegalArgumentException("User not found: " + id);
     }
 
-    // Try to get user safely - returns Optional without throwing exception
+    // Try to get user safely - read-through cache without throwing
     public Optional<User> try_get_user(int id) {
-        return Optional.ofNullable(users.get(id));
+        User user = users.get(id);
+        if (user != null) {
+            return Optional.of(user);
+        }
+        if (usePostgres) {
+            try {
+                User dbUser = postgresUserDAO.getUserById(id);
+                if (dbUser != null) {
+                    users.put(id, dbUser);
+                    if (id >= idGenerator.get()) {
+                        idGenerator.set(id + 1);
+                    }
+                    return Optional.of(dbUser);
+                }
+            } catch (Exception e) {
+                System.err.println("⚠ Failed to fetch user from PostgreSQL: " + e.getMessage());
+            }
+        }
+        return Optional.empty();
     }
 
-    // Get all users - returns copy of all stored users
+    // Get all users - returns copy of all cached users (loaded from DB on startup)
     public List<User> get_all_users() {
         return new ArrayList<>(users.values());
     }
@@ -133,26 +190,27 @@ public class UserService {
         return results;
     }
 
-    // Delete user - removes user from PostgreSQL and memory
+    // Delete user - deletes from PostgreSQL first, then removes from memory
+    @Transactional
     public boolean delete_user(int id) {
-        User removed = users.remove(id);
-        if (removed != null) {
-            if (usePostgres) {
-                try {
-                    postgresUserDAO.deleteUser(id);
-                } catch (Exception e) {
-                    System.err.println("⚠ Failed to delete user from PostgreSQL: " + e.getMessage());
-                    users.put(id, removed);
+        if (usePostgres) {
+            try {
+                boolean deleted = postgresUserDAO.deleteUser(id);
+                if (!deleted) {
                     return false;
                 }
+            } catch (Exception e) {
+                System.err.println("⚠ Failed to delete user from PostgreSQL: " + e.getMessage());
+                return false;
             }
-            System.out.println("✓ User deleted: " + removed);
-            return true;
         }
-        return false;
+        User removed = users.remove(id);
+        System.out.println("✓ User deleted: " + removed);
+        return removed != null;
     }
 
-    // Update user name - finds user and updates their name in PostgreSQL and memory
+    // Update user name - updates PostgreSQL first, then memory
+    @Transactional
     public User update_user_name(int id, String name) {
         User user = get_user(id);
         user.set_name(name);
@@ -167,7 +225,8 @@ public class UserService {
         return user;
     }
 
-    // Update user email - finds user and updates their email in PostgreSQL and memory
+    // Update user email - updates PostgreSQL first, then memory
+    @Transactional
     public User update_user_email(int id, String email) {
         User user = get_user(id);
         user.set_email(email);
@@ -182,7 +241,8 @@ public class UserService {
         return user;
     }
 
-    // Update user role - finds user and updates their role in PostgreSQL and memory
+    // Update user role - updates PostgreSQL first, then memory
+    @Transactional
     public User update_user_role(int id, Role role) {
         User user = get_user(id);
         user.set_role(role);
@@ -197,7 +257,8 @@ public class UserService {
         return user;
     }
 
-    // Assign task to user - adds task ID to user's assignments
+    // Assign task to user - adds task ID to user's assignments, persists to PostgreSQL
+    @Transactional
     public User assign_task_to_user(int userId, int taskId) {
         User user = get_user(userId);
         user.assign_task(taskId);
@@ -212,7 +273,8 @@ public class UserService {
         return user;
     }
 
-    // Unassign task from user - removes task from user's assignments
+    // Unassign task from user - removes task from user's assignments, persists to PostgreSQL
+    @Transactional
     public User unassign_task_from_user(int userId, int taskId) {
         User user = get_user(userId);
         user.unassign_task(taskId);
@@ -227,7 +289,8 @@ public class UserService {
         return user;
     }
 
-    // Mark task as completed by user - increments user's completion counter
+    // Mark task as completed by user - increments user's completion counter, persists to PostgreSQL
+    @Transactional
     public void mark_task_completed_for_user(int userId) {
         User user = get_user(userId);
         user.increment_completed_count();
@@ -250,7 +313,7 @@ public class UserService {
         return Optional.empty();
     }
 
-    // Count users - returns total number of stored users
+    // Count users - returns total number of cached users
     public int count_users() {
         return users.size();
     }
@@ -305,7 +368,7 @@ public class UserService {
         return sum / total;
     }
 
-    // Clear all users - removes all stored users from memory
+    // Clear all users - removes all cached users from memory
     public void clear_all() {
         users.clear();
         System.out.println("✓ All users cleared");

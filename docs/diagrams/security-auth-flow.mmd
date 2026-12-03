@@ -1,0 +1,30 @@
+flowchart TD
+    A[Browser Request] --> B{Authenticated Session?}
+    B -- No --> C[/login/]
+    C --> D[OAuth2 Authorization]
+    D --> E{Provider Callback Valid?}
+    E -- No --> F[401/Redirect Login]
+    E -- Yes --> G[CustomOAuth2UserService resolves user]
+    G --> H{Role Allowed?}
+    H -- No --> I[403 Access Denied]
+    H -- Yes --> J[SecurityContext Session]
+
+    B -- Yes --> K[RateLimitingFilter]
+    K --> L{Within Limits?}
+    L -- No --> M[429 Too Many Requests]
+    L -- Yes --> N{CSRF Token Valid for Mutating?}
+    N -- No --> O[403 CSRF Rejected]
+    N -- Yes --> P[Controller Authorization Checks]
+    P --> Q{Admin-only Action?}
+    Q -- Yes --> R{is_admin + not self-delete + not last admin?}
+    R -- No --> S[403/Flash Error]
+    R -- Yes --> T[Service + DAO]
+    Q -- No --> U{Resource Owned by User?}
+    U -- No --> V[403 Access Denied]
+    U -- Yes --> T
+    T --> W[(PostgreSQL)]
+    T --> X[HTML Response]
+
+    classDef danger stroke:#dc2626,stroke-width:2px,color:#991b1b,fill:#fee2e2;
+    class F,I,M,O,S,V danger;
+    linkStyle 4,6,9,11,14,17 stroke:#dc2626,stroke-width:2px;

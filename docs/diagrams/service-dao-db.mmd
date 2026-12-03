@@ -1,0 +1,35 @@
+flowchart LR
+    subgraph Controllers
+        WC[WebController]
+    end
+    subgraph Services
+        TS[TaskService]
+        US[UserService]
+        PS[PomodoroService]
+        SS[SettingsService]
+    end
+    subgraph DAOs
+        TDAO[PostgresTaskDAO]
+        UDAO[PostgresUserDAO]
+        PDAO[PostgresPomodoroDAO]
+    end
+    subgraph DB[(PostgreSQL)]
+        TT[(tasks)]
+        UT[(users)]
+        PT[(pomodoros)]
+    end
+
+    WC --> TS
+    WC --> US
+    WC --> PS
+    WC --> SS
+    TS --> TDAO --> TT
+    US --> UDAO --> UT
+    PS --> PDAO --> PT
+
+    classDef svc fill:#EEF4FF,stroke:#9DB8F2,color:#1B1F24;
+    classDef dao fill:#F3EEFF,stroke:#B9A6F0,color:#1B1F24;
+    classDef db fill:#E7F6EC,stroke:#8BCB9F,color:#1B1F24;
+    class TS,US,PS,SS svc;
+    class TDAO,UDAO,PDAO dao;
+    class TT,UT,PT db;

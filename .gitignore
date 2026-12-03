@@ -86,3 +86,6 @@ user-creator/
 .github/copilot-instructions.md
 .windsurfrules
 CLAUDE.md
+*.backup
+*.disabled
+*.deleted

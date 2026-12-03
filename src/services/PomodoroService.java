@@ -4,9 +4,10 @@ import models.Pomodoro;
 import models.Task;
 import models.RecentSessionDTO;
 import org.springframework.stereotype.Service;
-
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.AbstractMap;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -35,15 +36,33 @@ public class PomodoroService {
         System.out.println("ℹ PomodoroService initialized with PostgreSQL DAO");
     }
 
+    // Refresh in-memory pomodoro cache from PostgreSQL - allows replicas to resync after writes on another instance
+    public void refreshFromDatabase() {
+        if (!usePostgres) return;
+        pomodoros.clear();
+        idGenerator.set(1);
+        System.out.println("ℹ Pomodoro cache cleared; per-user reads hit PostgreSQL directly");
+    }
+
+    // Rejects legacy no-userId operations when backed by PostgreSQL, since
+    // user_id is a mandatory FK and silent userId=-1 writes would never match.
+    private void requireUserContext() {
+        if (usePostgres) {
+            throw new IllegalStateException(
+                "Use the user-scoped overload (with userId) in PostgreSQL mode");
+        }
+    }
+
     // Create pomodoro with default duration - generates ID and stores session
     public Pomodoro create_pomodoro(int taskId, String taskName) {
         return create_pomodoro(taskId, taskName, defaultDuration);
     }
 
     // Create pomodoro with custom duration - allows custom session length
+    @Transactional
     public Pomodoro create_pomodoro(int taskId, String taskName, int durationMinutes) {
         int id = idGenerator.getAndIncrement();
-        Pomodoro pomodoro = new Pomodoro(id, taskId, taskName, durationMinutes);
+        Pomodoro pomodoro = new Pomodoro(id, taskId, -1, taskName, durationMinutes);
         pomodoros.put(id, pomodoro);
 
         if (usePostgres && postgresPomodoroDAO != null) {
@@ -56,9 +75,10 @@ public class PomodoroService {
     }
 
     // Create pomodoro with user isolation - for web app multi-user support
+    @Transactional
     public Pomodoro create_pomodoro(int taskId, String taskName, int durationMinutes, long userId) {
         int id = idGenerator.getAndIncrement();
-        Pomodoro pomodoro = new Pomodoro(id, taskId, taskName, durationMinutes);
+        Pomodoro pomodoro = new Pomodoro(id, taskId, (int) userId, taskName, durationMinutes);
         pomodoros.put(id, pomodoro);
 
         if (usePostgres && postgresPomodoroDAO != null) {
@@ -70,6 +90,9 @@ public class PomodoroService {
                 idGenerator.decrementAndGet();
                 throw new RuntimeException("Failed to create pomodoro in database");
             }
+            // Re-key the in-memory cache by the DB-assigned SERIAL id.
+            pomodoros.remove(id);
+            pomodoros.put(pomodoro.get_id(), pomodoro);
         }
 
         System.out.println("✓ Pomodoro created: " + pomodoro);
@@ -95,6 +118,112 @@ public class PomodoroService {
         return new ArrayList<>(pomodoros.values());
     }
 
+    // Get all pomodoros for a specific user - user isolation
+    public List<Pomodoro> get_all_pomodoros(long userId) {
+        List<Pomodoro> result = new ArrayList<>();
+        for (Pomodoro p : pomodoros.values()) {
+            if (p.get_user_id() == userId) {
+                result.add(p);
+            }
+        }
+        return result;
+    }
+
+    // Get total sessions for a specific user
+    public int get_total_sessions(long userId) {
+        int total = 0;
+        for (Pomodoro p : pomodoros.values()) {
+            if (p.get_user_id() == userId) {
+                total += p.get_completed_sessions();
+            }
+        }
+        return total;
+    }
+
+    // Get total focus time in minutes for a specific user
+    public int get_total_focus_time_minutes(long userId) {
+        int total = 0;
+        for (Pomodoro p : pomodoros.values()) {
+            if (p.get_user_id() == userId) {
+                total += p.get_total_focus_time_minutes();
+            }
+        }
+        return total;
+    }
+
+    // Get distinct session dates for a specific user
+    public java.util.Set<java.time.LocalDate> get_session_dates(long userId) {
+        java.util.Set<java.time.LocalDate> dates = new java.util.HashSet<>();
+        for (Pomodoro p : pomodoros.values()) {
+            if (p.get_user_id() == userId) {
+                for (java.time.LocalDateTime dt : p.get_session_history()) {
+                    dates.add(dt.toLocalDate());
+                }
+            }
+        }
+        return dates;
+    }
+
+    // Count distinct active days for a specific user
+    public int get_active_days_count(long userId) {
+        return get_session_dates(userId).size();
+    }
+
+    // Get average sessions per task for a specific user
+    public double get_average_sessions_per_task(long userId) {
+        List<Pomodoro> userPomodoros = get_all_pomodoros(userId);
+        if (userPomodoros.isEmpty()) return 0.0;
+        return (double) get_total_sessions(userId) / userPomodoros.size();
+    }
+
+    // Get most productive task for a specific user
+    public String get_most_productive_task(long userId) {
+        Map<String, Integer> focusByTask = new HashMap<>();
+        for (Pomodoro p : pomodoros.values()) {
+            if (p.get_user_id() == userId) {
+                String name = p.get_task_name();
+                focusByTask.put(name, focusByTask.getOrDefault(name, 0) + p.get_total_focus_time_minutes());
+            }
+        }
+        String mostProductive = null;
+        int maxFocus = 0;
+        for (Map.Entry<String, Integer> entry : focusByTask.entrySet()) {
+            if (entry.getValue() > maxFocus) {
+                maxFocus = entry.getValue();
+                mostProductive = entry.getKey();
+            }
+        }
+        return mostProductive;
+    }
+
+    // Get last N sessions for a specific user
+    public List<RecentSessionDTO> get_last_sessions(int n, long userId) {
+        List<RecentSessionDTO> all = new ArrayList<>();
+        for (Pomodoro p : pomodoros.values()) {
+            if (p.get_user_id() == userId) {
+                List<LocalDateTime> history = p.get_session_history();
+                List<Integer> durations = p.get_session_durations();
+                int size = Math.min(history.size(), durations.size());
+                for (int i = 0; i < size; i++) {
+                    all.add(new RecentSessionDTO(p.get_task_name(), history.get(i), durations.get(i)));
+                }
+            }
+        }
+        all.sort((a, b) -> b.getTimestamp().compareTo(a.getTimestamp()));
+        return all.subList(0, Math.min(n, all.size()));
+    }
+
+    // Get active pomodoros for a specific user
+    public List<Pomodoro> get_active_pomodoros(long userId) {
+        List<Pomodoro> active = new ArrayList<>();
+        for (Pomodoro p : pomodoros.values()) {
+            if (p.get_user_id() == userId && p.is_active()) {
+                active.add(p);
+            }
+        }
+        return active;
+    }
+
     // Get or create pomodoro for task - returns existing or creates new session for task
     public Pomodoro get_or_create_pomodoro(int taskId, String taskName) {
         Optional<Pomodoro> existing = get_pomodoro_by_task_id(taskId);
@@ -105,39 +234,91 @@ public class PomodoroService {
     }
 
     // Increment session - marks session as completed and updates timestamp
+    @Transactional
     public Pomodoro increment_session(int id) {
+        requireUserContext();
         Pomodoro p = get_pomodoro(id);
         p.increment_sessions(p.get_duration_minutes());
         System.out.println("✓ Session completed for: " + p.get_task_name());
         return p;
     }
 
+    // Increment session with user isolation - persists state to PostgreSQL
+    @Transactional
+    public Pomodoro increment_session(int id, long userId) {
+        Pomodoro p = increment_session(id);
+        persistPomodoro(p, userId);
+        return p;
+    }
+
     // Reset sessions - clears completed session count for pomodoro
+    @Transactional
     public Pomodoro reset_sessions(int id) {
+        requireUserContext();
         Pomodoro p = get_pomodoro(id);
         p.reset_sessions();
         System.out.println("✓ Sessions reset for: " + p.get_task_name());
         return p;
     }
 
+    // Reset sessions with user isolation - persists state to PostgreSQL
+    @Transactional
+    public Pomodoro reset_sessions(int id, long userId) {
+        Pomodoro p = reset_sessions(id);
+        persistPomodoro(p, userId);
+        return p;
+    }
+
+    // Persist pomodoro state changes to PostgreSQL when in web mode
+    private void persistPomodoro(Pomodoro p, long userId) {
+        if (usePostgres && postgresPomodoroDAO != null) {
+            try {
+                postgresPomodoroDAO.updatePomodoro(p, userId);
+            } catch (Exception e) {
+                System.err.println("⚠ Failed to persist pomodoro state to PostgreSQL: " + e.getMessage());
+            }
+        }
+    }
+
     // Start pomodoro session - marks session as active
+    @Transactional
     public Pomodoro start_session(int id) {
+        requireUserContext();
         Pomodoro p = get_pomodoro(id);
         p.set_active(true);
-        System.out.println("✓ Session started for: " + p.get_task_name());
+        System.out.println("Session started for: " + p.get_task_name());
+        return p;
+    }
+
+    // Start pomodoro session with user isolation - persists state to PostgreSQL
+    public Pomodoro start_session(int id, long userId) {
+        Pomodoro p = start_session(id);
+        persistPomodoro(p, userId);
         return p;
     }
 
     // Stop pomodoro session - marks session as inactive
+    @Transactional
     public Pomodoro stop_session(int id) {
+        requireUserContext();
         Pomodoro p = get_pomodoro(id);
         p.set_active(false);
         System.out.println("✓ Session stopped for: " + p.get_task_name());
         return p;
     }
 
+    // Stop pomodoro session with user isolation - persists state to PostgreSQL
+    @Transactional
+    public Pomodoro stop_session(int id, long userId) {
+        Pomodoro p = stop_session(id);
+        persistPomodoro(p, userId);
+        return p;
+    }
+
     // Delete pomodoro - removes session from storage by ID
+    @Transactional
     public boolean delete_pomodoro(int id) {
+        requireUserContext();
         Pomodoro removed = pomodoros.remove(id);
         if (removed != null) {
             System.out.println("✓ Pomodoro deleted: " + removed);
@@ -256,15 +437,15 @@ public class PomodoroService {
     }
 
     // Get task session details - returns list of (timestamp, durationMinutes) for a task
-    public List<javafx.util.Pair<LocalDateTime, Integer>> get_task_sessions(int taskId) {
-        java.util.List<javafx.util.Pair<LocalDateTime, Integer>> result = new java.util.ArrayList<>();
+    public List<AbstractMap.SimpleEntry<LocalDateTime, Integer>> get_task_sessions(int taskId) {
+        List<AbstractMap.SimpleEntry<LocalDateTime, Integer>> result = new ArrayList<>();
         for (Pomodoro p : pomodoros.values()) {
             if (p.get_task_id() == taskId) {
                 List<LocalDateTime> history = p.get_session_history();
                 List<Integer> durations = p.get_session_durations();
                 int size = Math.min(history.size(), durations.size());
                 for (int i = 0; i < size; i++) {
-                    result.add(new javafx.util.Pair<>(history.get(i), durations.get(i)));
+                    result.add(new AbstractMap.SimpleEntry<>(history.get(i), durations.get(i)));
                 }
             }
         }
@@ -403,6 +584,32 @@ public class PomodoroService {
 
     // Delete all pomodoros for a specific task
     public void delete_pomodoros_for_task(int taskId) {
+        pomodoros.entrySet().removeIf(entry -> entry.getValue().get_task_id() == taskId);
+    }
+
+    // Delete pomodoro with user isolation - removes session from storage by ID and owner
+    @Transactional
+    public boolean delete_pomodoro(int id, long userId) {
+        if (usePostgres && postgresPomodoroDAO != null) {
+            try {
+                return postgresPomodoroDAO.deletePomodoro(id, userId);
+            } catch (Exception e) {
+                System.err.println("⚠ Failed to delete pomodoro from PostgreSQL: " + e.getMessage());
+            }
+        }
+        Pomodoro removed = pomodoros.remove(id);
+        return removed != null;
+    }
+
+    // Delete all pomodoros for a specific task with user isolation
+    public void delete_pomodoros_for_task(int taskId, long userId) {
+        if (usePostgres && postgresPomodoroDAO != null) {
+            try {
+                postgresPomodoroDAO.deletePomodorosForTask(taskId, userId);
+            } catch (Exception e) {
+                System.err.println("⚠ Failed to delete pomodoros for task from PostgreSQL: " + e.getMessage());
+            }
+        }
         pomodoros.entrySet().removeIf(entry -> entry.getValue().get_task_id() == taskId);
     }
 }

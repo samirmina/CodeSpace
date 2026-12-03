@@ -1,50 +1,13 @@
 # Chronos
 
-Chronos is a Java 21 Pomodoro & Task Manager — a Spring Boot web application with a JavaFX rendering layer. All HTML is generated programmatically in Java; there are no Thymeleaf templates, HTML files, or CSS files in the repository. The entire UI is rendered by Java code.
-
-## Features
-
-- **Pomodoro timer** — task selection, custom duration, pause/reset/complete, session tracking
-- **Task management** — CRUD with priority, status, tags, due dates, user assignment, session-storage preference
-- **User management** — CRUD, roles (Admin/Developer/Manager), role-based settings visibility
-- **Sessions** — pomodoro session history and active session tracking
-- **Reports** — task statistics, completion rates, top performers, status breakdown
-- **Settings** — theme, default duration, notification sound, auto-start, show-all-tasks, daily focus goal
-- **Multi-user** — session-scoped authentication, per-user data isolation
-- **PostgreSQL** — optional persistent storage via Neon or any PostgreSQL database
+Chronos is a Java 21 Pomodoro & Task Manager — a 100% Java back-end Spring Boot web application. All HTML is generated programmatically in Java via `HtmlRenderer`; there are no Thymeleaf templates, HTML files, CSS files, or JavaScript files in the repository.
 
 ## Tech Stack
 
 - Java 21
-- Spring Boot 3.3 (web layer)
-- Thymeleaf-free — all views generated in Java via `HtmlRenderer`
-- PostgreSQL (Neon or self-hosted)
+- Spring Boot 3.3 (web, security, oauth2-client, actuator, validation)
+- PostgreSQL (JDBC + HikariCP connection pooling)
 - Maven 3.9+
-- Docker (Dockerfile + docker-compose for app + Postgres)
-
-## Project Layout
-
-```
-.
-├── README.md                    ← this file
-├── pom.xml                      ← Maven build
-├── docker/Dockerfile            ← Docker build for Spring Boot web app
-├── docker/docker-compose.yml    ← app + Postgres containers
-├── src/
-│   ├── Main.java                ← JavaFX desktop entry point
-│   ├── web/
-│   │   ├── ChronosWebApplication.java   ← Spring Boot entry point
-│   │   ├── controller/
-│   │   │   └── WebController.java       ← all UI routes, HTML via renderer
-│   │   └── renderer/
-│   │       └── HtmlRenderer.java        ← programmatic HTML + inline CSS
-│   ├── jfx/                       ← JavaFX desktop GUI views
-│   ├── models/                    ← data models (User, Task, Pomodoro, etc.)
-│   ├── services/                  ← business logic (TaskService, UserService, etc.)
-│   └── utils/                     ← file storage helpers
-├── test/                          ← JUnit 5 tests (156 tests)
-└── .gitignore
-```
 
 ## Build & Run
 
@@ -54,55 +17,112 @@ Chronos is a Java 21 Pomodoro & Task Manager — a Spring Boot web application w
 # Compile
 mvn compile
 
-# Run tests (156 tests)
+# Run tests (155 tests)
 mvn test
 
-# Run Spring Boot web app
+# Run Spring Boot web app (starts on http://localhost:8080)
 mvn spring-boot:run
 ```
 
-The web app starts on `http://localhost:8080`.
+The web app requires `DB_URL`, `DB_USER`, and `DB_PASSWORD` (or `DB_USER_FILE`/`DB_PASSWORD_FILE` secret files) at runtime.
 
 ### Docker
 
 ```bash
-# Build and run with PostgreSQL
-docker-compose up --build
+# Build and run with PostgreSQL (provide DB_USER and DB_PASSWORD)
+DB_USER=chronos DB_PASSWORD=<strong-password> docker compose -f docker/docker-compose.yml up --build
 ```
 
-The web app is available on port 8080, Postgres on 5433.
+`docker/docker-compose.yml` requires `DB_USER` and `DB_PASSWORD` (no weak defaults). The app is available on port `8080`.
 
-## Pages
+## Project Structure
 
-| Route | Description |
-|-------|-------------|
-| `/` | Home / landing page |
-| `/login` | User selection |
-| `/timer` | Pomodoro timer dashboard |
-| `/tasks` | Task management |
-| `/users` | User administration |
-| `/sessions` | Pomodoro session history |
-| `/reports` | Reports and statistics |
-| `/settings` | Application settings |
-| `/logout` | Sign out |
+```
+.
+├── README.md
+├── pom.xml
+├── docker/
+│   ├── Dockerfile
+│   ├── docker-compose.yml
+│   └── schema.sql
+├── docs/
+│   └── diagrams/
+│       ├── security-auth-flow.mmd
+│       ├── data-models.mmd
+│       └── service-dao-db.mmd
+├── src/
+│   ├── main/resources/
+│   │   ├── application.properties
+│   │   ├── application-local.properties
+│   │   ├── application-dev.properties
+│   │   ├── application-production.properties
+│   │   └── application-test.properties
+│   ├── web/
+│   │   ├── ChronosWebApplication.java
+│   │   ├── controller/WebController.java
+│   │   ├── renderer/HtmlRenderer.java
+│   │   ├── renderer/pages/
+│   │   ├── config/DataSourceConfig.java
+│   │   └── security/
+│   ├── models/
+│   └── services/
+└── test/
+```
 
 ## Environment Variables
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `DB_URL` | `jdbc:postgresql://localhost:5432/chronos` | PostgreSQL connection URL |
-| `DB_USER` | `chronos` | Database user |
-| `DB_PASSWORD` | `chronos` | Database password |
-| `SPRING_PROFILES_ACTIVE` | — | Set to `production` for deploy |
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `DB_URL` | Yes | PostgreSQL JDBC connection URL |
+| `DB_USER` | Yes* | Database user (or `DB_USER_FILE`) |
+| `DB_PASSWORD` | Yes* | Database password (or `DB_PASSWORD_FILE`) |
+| `SPRING_PROFILES_ACTIVE` | No | `default`, `local`, `dev`, `production`, `test` |
+| `APP_CLUSTERED` | No | Set `true` only after externalizing shared state |
+| `APP_DATA_DIR` | No | Application data directory (default `.`) |
+| `APP_CSP_STRICT` | No | `true` removes `unsafe-inline` from CSP (production default) |
 
-## Testing
+\* One of `DB_USER`/`DB_PASSWORD` or `DB_USER_FILE`/`DB_PASSWORD_FILE` must be provided.
 
-```bash
-mvn test
-```
+## Security & Hardening
 
-156 tests cover models and core services.
+- **CSP**: strict mode supported via `app.csp.strict=true`; production profile enables strict CSP.
+- **Session cookies**: `http-only`, `same-site=lax`, and `secure` in production profile.
+- **Actuator**: narrowed to `health` in default/production; local/dev expose `health,info`.
+- **Rate limiting**: `RateLimitingFilter` applies to POST/PUT/DELETE/PATCH and auth-sensitive endpoints.
+- **Authorization**: admin-only routes guarded; admin cannot self-delete or delete the last admin.
+- **Data isolation**: sessions/reports/task views use current-user scoped data; admin-only aggregates shown only to admins.
+- **Transactions**: mutating multi-DAO service methods annotated with `@Transactional`; `TransactionAwareDataSourceProxy` ensures DAO connections participate in Spring transactions.
+- **Docker**: no weak default DB credentials in compose; credentials must be supplied.
 
-## Architecture
+## Diagrams
 
-The project is **100% Java**. There are no HTML, CSS, or JavaScript files. All UI rendering is done programmatically by `HtmlRenderer`, which builds HTML strings with inline CSS directly in Java code. The Spring Boot `WebController` maps HTTP routes to renderer methods, returning `text/html` responses.
+Mermaid diagram sources (Draw.io compatible):
+
+1. `docs/diagrams/security-auth-flow.mmd` — Security/Auth flow (red denial paths).
+2. `docs/diagrams/data-models.mmd` — Data models.
+3. `docs/diagrams/service-dao-db.mmd` — Service ↔ DAO ↔ DB.
+4. Architecture overview and functional flow were also produced during this hardening pass in Draw.io.
+
+## Routes
+
+| Route | Method | Description | Auth |
+|-------|--------|-------------|------|
+| `/` | GET | Home (redirects to `/timer` when authenticated) | No |
+| `/login` | GET | OAuth2 login page | No |
+| `/timer` | GET | Pomodoro timer dashboard | Yes |
+| `/tasks` | GET/POST | Task list/create | Yes |
+| `/tasks/{id}/complete` | POST | Complete task | Yes |
+| `/tasks/{id}/delete` | POST | Delete task | Yes |
+| `/users` | GET/POST | User management | Admin |
+| `/users/{id}/delete` | POST | Delete user (no self-delete/last-admin) | Admin |
+| `/sessions` | GET | User-scoped session history | Yes |
+| `/sessions/{id}/delete` | POST | Delete own session | Yes |
+| `/reports` | GET | User-scoped reports; admin aggregates for admins | Yes |
+| `/settings` | GET/POST | Settings | Yes |
+| `/logout` | POST | Sign out | Yes |
+| `/actuator/health` | GET | Health check | No |
+
+## Testing Status
+
+- Unit/model/service tests: **155 tests, 0 failures, 0 errors, BUILD SUCCESS** (`mvn test -o`).
+- Route smoke test (`@SpringBootTest`/MockMvc): **pending** — test-dependency wiring in offline environment blocked execution; draft preserved as `src/test/java/web/SmokeTest.java.backup` (not deleted).

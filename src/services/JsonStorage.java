@@ -438,8 +438,8 @@ public class JsonStorage {
                 int id = extract_int(taskObj, "\"id\":");
                 String title = extract_string(taskObj, "\"title\":");
                 String description = extract_string(taskObj, "\"description\":");
-                Priority priority = Priority.valueOf(extract_string(taskObj, "\"priority\":"));
-                Status status = Status.valueOf(extract_string(taskObj, "\"status\":"));
+                Priority priority = safeEnum(Priority.class, extract_string(taskObj, "\"priority\":"), Priority.MEDIUM);
+                Status status = safeEnum(Status.class, extract_string(taskObj, "\"status\":"), Status.PENDING);
 
                 Task task = new Task(id, title, description, priority);
                 task.set_status(status);
@@ -449,7 +449,9 @@ public class JsonStorage {
                     try {
                         LocalDateTime dueDate = LocalDateTime.parse(dueDateStr);
                         task.set_due_date(dueDate);
-                    } catch (Exception e) { }
+                    } catch (Exception e) {
+                        System.err.println("⚠ Invalid due date in task data: " + dueDateStr);
+                    }
                 }
 
                 int completionTime = extract_int(taskObj, "\"completionTimeMinutes\":");
@@ -460,7 +462,9 @@ public class JsonStorage {
                     try {
                         LocalDateTime completedAt = LocalDateTime.parse(completedAtStr);
                         task.set_completed_at(completedAt);
-                    } catch (Exception e) { }
+                    } catch (Exception e) {
+                        System.err.println("⚠ Invalid completedAt in task data: " + completedAtStr);
+                    }
                 }
 
                 List<String> tags = extract_string_list(taskObj, "\"tags\":");
@@ -514,7 +518,7 @@ public class JsonStorage {
                 int id = extract_int(userObj, "\"id\":");
                 String name = extract_string(userObj, "\"name\":");
                 String email = extract_string(userObj, "\"email\":");
-                Role role = Role.valueOf(extract_string(userObj, "\"role\":"));
+                Role role = safeEnum(Role.class, extract_string(userObj, "\"role\":\""), Role.DEVELOPER);
 
                 User user = new User(id, name, email, role);
 
@@ -547,14 +551,16 @@ public class JsonStorage {
                 int durationMinutes = extract_int(pomoObj, "\"durationMinutes\":");
                 int completedSessions = extract_int(pomoObj, "\"completedSessions\":");
 
-                Pomodoro pomodoro = new Pomodoro(id, taskId, taskName, durationMinutes);
+                Pomodoro pomodoro = new Pomodoro(id, taskId, -1, taskName, durationMinutes);
                 pomodoro.set_completed_sessions(completedSessions);
 
                 List<String> historyStrs = extract_string_list(pomoObj, "\"sessionHistory\":");
                 for (String ts : historyStrs) {
                     try {
                         pomodoro.get_session_history().add(LocalDateTime.parse(ts));
-                    } catch (Exception e) { }
+                    } catch (Exception e) {
+                        System.err.println("⚠ Invalid session history timestamp: " + ts);
+                    }
                 }
                 if (!historyStrs.isEmpty()) {
                     pomodoro.get_session_history().sort(null);
@@ -565,7 +571,9 @@ public class JsonStorage {
                     for (String ds : durationStrs) {
                         try {
                             pomodoro.get_session_durations().add(Integer.parseInt(ds.trim()));
-                        } catch (Exception e) { }
+                        } catch (Exception e) {
+                            System.err.println("⚠ Invalid session duration: " + ds);
+                        }
                     }
                 }
 
@@ -742,6 +750,19 @@ public class JsonStorage {
         if (token.startsWith("true")) return true;
         if (token.startsWith("false")) return false;
         return defaultValue;
+    }
+
+    // Safely parse an enum value, falling back to a default on invalid input
+    private static <T extends Enum<T>> T safeEnum(Class<T> enumClass, String value, T defaultValue) {
+        if (value == null || value.isBlank()) {
+            return defaultValue;
+        }
+        try {
+            return Enum.valueOf(enumClass, value.trim());
+        } catch (IllegalArgumentException e) {
+            System.err.println("⚠ Invalid enum value '" + value + "' for " + enumClass.getSimpleName() + "; using default " + defaultValue);
+            return defaultValue;
+        }
     }
 
     // Escape JSON special characters

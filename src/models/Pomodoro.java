@@ -11,6 +11,7 @@ import java.util.List;
 public class Pomodoro {
     private int id;
     private int taskId;
+    private int userId;
     private String taskName;
     private int durationMinutes;
     private int completedSessions;
@@ -22,8 +23,13 @@ public class Pomodoro {
 
     // Create pomodoro session with task info - initializes with default values
     public Pomodoro(int id, int taskId, String taskName, int durationMinutes) {
+        this(id, taskId, -1, taskName, durationMinutes);
+    }
+
+    public Pomodoro(int id, int taskId, int userId, String taskName, int durationMinutes) {
         this.id = id;
         this.taskId = taskId;
+        this.userId = userId;
         this.taskName = taskName;
         this.durationMinutes = durationMinutes;
         this.completedSessions = 0;
@@ -45,6 +51,12 @@ public class Pomodoro {
 
     // Set task ID - updates associated task
     public void set_task_id(int taskId) { this.taskId = taskId; }
+
+    // Get user ID - returns the owner of this pomodoro session
+    public int get_user_id() { return userId; }
+
+    // Set user ID - updates the owner of this pomodoro session
+    public void set_user_id(int userId) { this.userId = userId; }
 
     // Get task name - returns name of associated task
     public String get_task_name() { return taskName; }

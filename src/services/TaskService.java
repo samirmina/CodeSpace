@@ -4,7 +4,7 @@ import models.Priority;
 import models.Status;
 import models.Task;
 import org.springframework.stereotype.Service;
-
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -48,8 +48,26 @@ public class TaskService {
         }
     }
 
+    // Rejects legacy no-userId operations when backed by PostgreSQL, since
+    // user_id is a mandatory FK and silent userId=-1 writes would never match.
+    private void requireUserContext() {
+        if (usePostgres) {
+            throw new IllegalStateException(
+                "Use the user-scoped overload (with userId) in PostgreSQL mode");
+        }
+    }
+
+    // Refresh in-memory task cache from PostgreSQL - allows replicas to resync after writes on another instance
+    public void refreshFromDatabase() {
+        if (!usePostgres) return;
+        tasks.clear();
+        idGenerator.set(1);
+        System.out.println("ℹ Task cache cleared; per-user reads hit PostgreSQL directly");
+    }
+
     // Create new task - generates unique ID and stores task in memory and PostgreSQL
     public Task create_task(String title, String description, Priority priority) {
+        requireUserContext();
         if (title == null || title.trim().isEmpty()) {
             throw new IllegalArgumentException("Title cannot be empty");
         }
@@ -58,16 +76,12 @@ public class TaskService {
         Task task = new Task(id, title.trim(), description, priority);
         tasks.put(id, task);
 
-        if (usePostgres) {
-            // Note: Task creation for web app requires userId - use create_task with userId instead
-            System.out.println("⚠ Use create_task(title, description, priority, userId) for PostgreSQL mode");
-        }
-
         System.out.println("✓ Task created: " + task);
         return task;
     }
 
     // Create new task with user isolation - for web app multi-user support
+    @Transactional
     public Task create_task(String title, String description, Priority priority, long userId) {
         if (title == null || title.trim().isEmpty()) {
             throw new IllegalArgumentException("Title cannot be empty");
@@ -86,6 +100,10 @@ public class TaskService {
                 idGenerator.decrementAndGet();
                 throw new RuntimeException("Failed to create task in database");
             }
+            // Re-key the in-memory cache by the DB-assigned ID to avoid divergence
+            // between the AtomicInteger key and the PostgreSQL SERIAL id.
+            tasks.remove(id);
+            tasks.put(task.get_id(), task);
         }
 
         System.out.println("✓ Task created: " + task);
@@ -143,7 +161,9 @@ public class TaskService {
     }
 
     // Update task status - finds task and changes its status
+    @Transactional
     public Task update_task_status(int id, Status status) {
+        requireUserContext();
         Task task = get_task(id);
         Status oldStatus = task.get_status();
         task.set_status(status);
@@ -159,6 +179,7 @@ public class TaskService {
     }
 
     // Update task status with user isolation - for web app
+    @Transactional
     public Task update_task_status(int id, Status status, long userId) {
         if (usePostgres && postgresTaskDAO != null) {
             Task task = postgresTaskDAO.getTaskById(id, userId);
@@ -180,7 +201,9 @@ public class TaskService {
     }
 
     // Update task priority - finds task and changes its priority level
+    @Transactional
     public Task update_task_priority(int id, Priority priority) {
+        requireUserContext();
         Task task = get_task(id);
         task.set_priority(priority);
         if (usePostgres && postgresTaskDAO != null) {
@@ -195,7 +218,9 @@ public class TaskService {
     }
 
     // Update task description - finds task and updates its description
+    @Transactional
     public Task update_task_description(int id, String description) {
+        requireUserContext();
         Task task = get_task(id);
         task.set_description(description);
         if (usePostgres && postgresTaskDAO != null) {
@@ -210,7 +235,9 @@ public class TaskService {
     }
 
     // Update task title - finds task and updates its title
+    @Transactional
     public Task update_task_title(int id, String title) {
+        requireUserContext();
         Task task = get_task(id);
         task.set_title(title);
         if (usePostgres && postgresTaskDAO != null) {
@@ -225,7 +252,9 @@ public class TaskService {
     }
 
     // Update task due date - finds task and sets its deadline
+    @Transactional
     public Task update_task_due_date(int id, LocalDateTime dueDate) {
+        requireUserContext();
         Task task = get_task(id);
         task.set_due_date(dueDate);
         if (usePostgres && postgresTaskDAO != null) {
@@ -240,7 +269,9 @@ public class TaskService {
     }
 
     // Delete task - removes task from storage by ID
+    @Transactional
     public boolean delete_task(int id) {
+        requireUserContext();
         Task removed = tasks.remove(id);
         if (removed != null) {
             if (usePostgres && postgresTaskDAO != null) {
@@ -259,6 +290,7 @@ public class TaskService {
     }
 
     // Delete task with user isolation - for web app
+    @Transactional
     public boolean delete_task(int id, long userId) {
         if (usePostgres && postgresTaskDAO != null) {
             boolean deleted = postgresTaskDAO.deleteTask(id, userId);

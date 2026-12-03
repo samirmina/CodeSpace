@@ -1,0 +1,33 @@
+classDiagram
+    class User {
+        +int id
+        +String name
+        +String email
+        +Role role
+        +int tasksCompletedCount
+    }
+    class Task {
+        +int id
+        +String title
+        +String description
+        +Status status
+        +Priority priority
+        +int assignedUserId
+        +LocalDateTime dueDate
+    }
+    class Pomodoro {
+        +int id
+        +int taskId
+        +int userId
+        +String taskName
+        +int durationMinutes
+        +int completedSessions
+        +boolean isActive
+    }
+    class AppSettings {
+        +int pomodoroDurationMinutes
+        +String theme
+    }
+    User "1" --> "*" Task : assigned
+    User "1" --> "*" Pomodoro : owns
+    Task "1" --> "*" Pomodoro : timed by

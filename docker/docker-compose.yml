@@ -5,13 +5,11 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_DB: chronos
-      POSTGRES_USER: chronos
-      POSTGRES_PASSWORD: chronos
+      POSTGRES_USER: ${DB_USER:?DB_USER is required}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
     volumes:
       - chronos_pgdata:/var/lib/postgresql/data
       - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
-    ports:
-      - "5433:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U chronos -d chronos"]
       interval: 5s
@@ -31,17 +29,22 @@ services:
         condition: service_healthy
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/chronos
-      DB_USER: chronos
-      DB_PASSWORD: chronos
+      # Database credentials must be provided via .env or environment; no weak defaults.
+      DB_USER: ${DB_USER:?DB_USER is required}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
       APP_DATA_DIR: /app/data
-      DISPLAY: :99
-    environment:
-      - DISPLAY=${DISPLAY:-:99}
+    ports:
+      - "8080:8080"
     volumes:
       - chronos_data:/app/data
-      - /tmp/.X11-unix:/tmp/.X11-unix
     networks:
       - chronos-network
+
+# secrets:
+#   db_user:
+#     file: ./secrets/db_user
+#   db_password:
+#     file: ./secrets/db_password
 
 volumes:
   chronos_pgdata:

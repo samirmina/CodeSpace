@@ -22,17 +22,21 @@ FROM eclipse-temurin:21-jre
 
 WORKDIR /app
 
+# curl for the healthcheck
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 # Copy the built JAR from the builder stage
 COPY --from=builder /build/target/chronos-1.0.0-SNAPSHOT.jar /app/chronos.jar
 
-# Expose Spring Boot port
-EXPOSE 8080
+# Run as non-root user
+RUN groupadd -r chronos && useradd -r -g chronos chronos
+USER chronos
 
-# Default config for PostgreSQL connectivity (overridden by Render env vars)
-ENV DB_URL=jdbc:postgresql://postgres:5432/chronos
-ENV DB_USER=chronos
-ENV DB_PASSWORD=chronos
-ENV APP_DATA_DIR=/app/data
+# Healthcheck: app must answer on the actuator health endpoint
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:8080/actuator/health || exit 1
 
 # Run the Spring Boot web application
 ENTRYPOINT ["java", "-jar", "/app/chronos.jar"]

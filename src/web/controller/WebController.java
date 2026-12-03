@@ -1,6 +1,7 @@
 package web.controller;
 
 import models.AppSettings;
+import models.Pomodoro;
 import models.Priority;
 import models.Role;
 import models.Status;
@@ -13,10 +14,18 @@ import services.TaskService;
 import services.UserService;
 import web.renderer.HtmlRenderer;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Controller;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.view.RedirectView;
 
@@ -31,6 +40,7 @@ import java.util.Optional;
  */
 @Controller
 @RequestMapping("/")
+@Validated
 public class WebController {
 
     private final UserService userService;
@@ -40,6 +50,11 @@ public class WebController {
     private final HtmlRenderer renderer;
 
     private static final DateTimeFormatter TS_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+
+    private static final List<String> OAUTH_PROVIDERS = List.of(
+        "google", "apple", "discord", "facebook", "azure",
+        "github", "slack", "linkedin", "twitter", "amazon"
+    );
 
     public WebController(UserService userService, TaskService taskService,
                          PomodoroService pomodoroService, SettingsService settingsService,
@@ -59,11 +74,45 @@ public class WebController {
         return session.getAttribute("currentUser") != null;
     }
 
-    @GetMapping("/")
-    public Object home(HttpSession session) {
+    private String csrfToken(HttpServletRequest request) {
+        var token = request.getAttribute("_csrf");
+        return token != null ? token.toString() : "";
+    }
+
+    private User requireUser(HttpSession session) {
         User u = currentUser(session);
         if (u == null) {
-            String html = renderer.renderHomePage(null);
+            throw new AccessDeniedException("Authentication required");
+        }
+        return u;
+    }
+
+    private void requireAdmin(User u) {
+        if (u == null || !u.is_admin()) {
+            throw new AccessDeniedException("Admin role required");
+        }
+    }
+
+    private void requireTaskAccess(User u, int taskId) {
+        if (u.is_admin()) {
+            return;
+        }
+        if (taskService.try_get_task(taskId, u.get_id()).isEmpty()) {
+            throw new AccessDeniedException("Task not found or not owned by user " + u.get_id());
+        }
+    }
+
+    private void requirePomodoroAccess(User u, int pomodoroId) {
+        if (pomodoroService.try_get_pomodoro(pomodoroId).isEmpty()) {
+            throw new AccessDeniedException("Pomodoro not found: " + pomodoroId);
+        }
+    }
+
+    @GetMapping("/")
+    public Object home(HttpSession session, HttpServletRequest request) {
+        User u = currentUser(session);
+        if (u == null) {
+            String html = renderer.renderHomePage(null, csrfToken(request));
             return ResponseEntity.ok()
                 .contentType(MediaType.TEXT_HTML)
                 .body(html);
@@ -72,14 +121,14 @@ public class WebController {
     }
 
     @GetMapping("/login")
-    public Object login(HttpSession session) {
+    public Object login(HttpSession session, HttpServletRequest request) {
         if (authenticated(session)) {
             return new RedirectView("/timer");
         }
-        String html = renderer.renderLoginPage(
-            userService.get_all_users(),
+        String html = renderer.renderLoginPage(OAUTH_PROVIDERS,
             (String) session.getAttribute("flashMessage"),
-            (String) session.getAttribute("flashType")
+            (String) session.getAttribute("flashType"),
+            csrfToken(request)
         );
         session.removeAttribute("flashMessage");
         session.removeAttribute("flashType");
@@ -88,44 +137,9 @@ public class WebController {
             .body(html);
     }
 
-    @PostMapping("/login")
-    public RedirectView selectUser(@RequestParam("email") String email, HttpSession session) {
-        User u = currentUser(session);
-        if (u != null) return new RedirectView("/timer");
-
-        // Create user on demand if they don't exist
-        Optional<User> existing = userService.get_all_users().stream()
-            .filter(usr -> usr.get_email().equalsIgnoreCase(email.trim()))
-            .findFirst();
-
-        if (existing.isEmpty()) {
-            // Auto-create user with email as name, DEVELOPER role by default
-            String name = email.contains("@") ? email.substring(0, email.indexOf("@")) : email;
-            u = userService.create_user(name, email.trim(), Role.DEVELOPER);
-            System.out.println("✓ Auto-created user: " + u.get_name() + " (" + u.get_email() + ")");
-        } else {
-            u = existing.get();
-        }
-
-        session.setAttribute("currentUser", u);
-        session.setAttribute("isGuest", false);
-        return new RedirectView("/timer");
-    }
-
-    @GetMapping("/logout")
-    public RedirectView logout(HttpSession session) {
-        if (session != null) {
-            session.removeAttribute("currentUser");
-            session.removeAttribute("isGuest");
-            session.invalidate();
-        }
-        return new RedirectView("/login");
-    }
-
     @GetMapping("/timer")
-    public Object timer(HttpSession session) {
-        User u = currentUser(session);
-        if (u == null) return new RedirectView("/login");
+    public Object timer(HttpSession session, HttpServletRequest request) {
+        User u = requireUser(session);
 
         long userId = u.get_id();
         List<Task> tasks = taskService.get_all_tasks(userId);
@@ -142,7 +156,8 @@ public class WebController {
             pomodoroService.get_active_pomodoros(),
             pomodoroService.get_last_sessions(10),
             (String) session.getAttribute("flashMessage"),
-            (String) session.getAttribute("flashType")
+            (String) session.getAttribute("flashType"),
+            csrfToken(request)
         );
         session.removeAttribute("flashMessage");
         session.removeAttribute("flashType");
@@ -152,58 +167,62 @@ public class WebController {
     }
 
     @PostMapping("/timer/start")
-    public RedirectView startTimer(@RequestParam("taskId") Integer taskId,
-                                   @RequestParam("durationMinutes") Integer durationMinutes,
+    public RedirectView startTimer(@RequestParam("taskId") @Min(1) Integer taskId,
+                                   @RequestParam("durationMinutes") @Min(1) @Max(180) Integer durationMinutes,
                                    HttpSession session) {
-        User u = currentUser(session);
-        if (u == null) return new RedirectView("/login");
-        Task task = taskService.try_get_task(taskId).orElse(null);
+        User u = requireUser(session);
+        requireTaskAccess(u, taskId);
+        Task task = taskService.try_get_task(taskId, u.get_id()).orElse(null);
         if (task == null) return new RedirectView("/timer");
         int duration = (durationMinutes != null) ? durationMinutes : settingsService.getSettings().getDefaultPomodoroDuration();
-        pomodoroService.create_pomodoro(taskId, task.get_title(), duration, u.get_id());
-        pomodoroService.start_session(pomodoroService.count_pomodoros());
+        Pomodoro created = pomodoroService.create_pomodoro(taskId, task.get_title(), duration, u.get_id());
+        pomodoroService.start_session(created.get_id(), u.get_id());
         return new RedirectView("/timer");
     }
 
     @PostMapping("/timer/pause")
-    public RedirectView pauseTimer(@RequestParam Integer pomodoroId, HttpSession session) {
-        if (currentUser(session) == null) return new RedirectView("/login");
-        pomodoroService.stop_session(pomodoroId);
+    public RedirectView pauseTimer(@RequestParam @Min(1) Integer pomodoroId, HttpSession session) {
+        User u = requireUser(session);
+        requirePomodoroAccess(u, pomodoroId);
+        pomodoroService.stop_session(pomodoroId, u.get_id());
         return new RedirectView("/timer");
     }
 
     @PostMapping("/timer/resume")
-    public RedirectView resumeTimer(@RequestParam Integer pomodoroId, HttpSession session) {
-        if (currentUser(session) == null) return new RedirectView("/login");
-        pomodoroService.start_session(pomodoroId);
+    public RedirectView resumeTimer(@RequestParam @Min(1) Integer pomodoroId, HttpSession session) {
+        User u = requireUser(session);
+        requirePomodoroAccess(u, pomodoroId);
+        pomodoroService.start_session(pomodoroId, u.get_id());
         return new RedirectView("/timer");
     }
 
     @PostMapping("/timer/complete")
-    public RedirectView completeTimer(@RequestParam Integer pomodoroId, HttpSession session) {
-        if (currentUser(session) == null) return new RedirectView("/login");
-        pomodoroService.increment_session(pomodoroId);
+    public RedirectView completeTimer(@RequestParam @Min(1) Integer pomodoroId, HttpSession session) {
+        User u = requireUser(session);
+        requirePomodoroAccess(u, pomodoroId);
+        pomodoroService.increment_session(pomodoroId, u.get_id());
         return new RedirectView("/timer");
     }
 
     @PostMapping("/timer/reset")
-    public RedirectView resetTimer(@RequestParam Integer pomodoroId, HttpSession session) {
-        if (currentUser(session) == null) return new RedirectView("/login");
-        pomodoroService.reset_sessions(pomodoroId);
+    public RedirectView resetTimer(@RequestParam @Min(1) Integer pomodoroId, HttpSession session) {
+        User u = requireUser(session);
+        requirePomodoroAccess(u, pomodoroId);
+        pomodoroService.reset_sessions(pomodoroId, u.get_id());
         return new RedirectView("/timer");
     }
 
     @PostMapping("/timer/delete")
-    public RedirectView deleteTimer(@RequestParam Integer pomodoroId, HttpSession session) {
-        if (currentUser(session) == null) return new RedirectView("/login");
+    public RedirectView deleteTimer(@RequestParam @Min(1) Integer pomodoroId, HttpSession session) {
+        User u = requireUser(session);
+        requirePomodoroAccess(u, pomodoroId);
         pomodoroService.delete_pomodoro(pomodoroId);
         return new RedirectView("/timer");
     }
 
     @GetMapping("/tasks")
-    public Object tasks(HttpSession session) {
-        User u = currentUser(session);
-        if (u == null) return new RedirectView("/login");
+    public Object tasks(HttpSession session, HttpServletRequest request) {
+        User u = requireUser(session);
 
         List<Task> allTasks = taskService.get_all_tasks(u.get_id());
 
@@ -215,11 +234,11 @@ public class WebController {
             countStatus(allTasks, Status.IN_PROGRESS),
             countStatus(allTasks, Status.COMPLETED),
             countStatus(allTasks, Status.CANCELLED),
-            userService.get_all_users(),
             List.of(Status.values()),
             List.of(Priority.values()),
             (String) session.getAttribute("flashMessage"),
-            (String) session.getAttribute("flashType")
+            (String) session.getAttribute("flashType"),
+            csrfToken(request)
         );
         session.removeAttribute("flashMessage");
         session.removeAttribute("flashType");
@@ -229,14 +248,16 @@ public class WebController {
     }
 
     @PostMapping("/tasks")
-    public RedirectView createTask(@RequestParam("title") String title,
-                                   @RequestParam("description") String description,
+    public RedirectView createTask(@RequestParam("title") @NotBlank @Size(max = 200) String title,
+                                   @RequestParam("description") @Size(max = 2000) String description,
                                    @RequestParam("priority") Priority priority,
-                                   @RequestParam("assignedUserId") Integer assignedUserId,
+                                   @RequestParam("assignedUserId") @Min(0) Integer assignedUserId,
                                    @RequestParam("storeSessions") Boolean storeSessions,
                                    HttpSession session) {
-        User u = currentUser(session);
-        if (u == null) return new RedirectView("/login");
+        User u = requireUser(session);
+        if (assignedUserId != null && assignedUserId > 0 && !u.is_admin()) {
+            throw new AccessDeniedException("Only admins can assign tasks to other users");
+        }
         Task created = taskService.create_task(title, description, priority, u.get_id());
         if (assignedUserId != null && assignedUserId > 0) {
             created.set_assigned_user_id(assignedUserId);
@@ -248,32 +269,29 @@ public class WebController {
     }
 
     @PostMapping("/tasks/{id}/delete")
-    public RedirectView deleteTask(@PathVariable int id, HttpSession session) {
-        User u = currentUser(session);
-        if (u == null) return new RedirectView("/login");
-        pomodoroService.delete_pomodoros_for_task(id);
+    public RedirectView deleteTask(@PathVariable @Min(1) int id, HttpSession session) {
+        User u = requireUser(session);
+        requireTaskAccess(u, id);
+        pomodoroService.delete_pomodoros_for_task(id, u.get_id());
         taskService.delete_task(id, u.get_id());
         return new RedirectView("/tasks");
     }
 
     @PostMapping("/tasks/{id}/complete")
-    public RedirectView completeTask(@PathVariable int id, HttpSession session) {
-        User u = currentUser(session);
-        if (u == null) return new RedirectView("/login");
-        Task task = taskService.try_get_task(id, u.get_id()).orElse(null);
-        if (task != null) {
-            task.set_status(Status.COMPLETED);
-            if (task.get_assigned_user_id() > 0) {
-                userService.mark_task_completed_for_user(task.get_assigned_user_id());
-            }
+    public RedirectView completeTask(@PathVariable @Min(1) int id, HttpSession session) {
+        User u = requireUser(session);
+        requireTaskAccess(u, id);
+        Task task = taskService.update_task_status(id, Status.COMPLETED, u.get_id());
+        if (task.get_assigned_user_id() > 0) {
+            userService.mark_task_completed_for_user(task.get_assigned_user_id());
         }
         return new RedirectView("/tasks");
     }
 
     @GetMapping("/users")
-    public Object users(HttpSession session) {
-        User u = currentUser(session);
-        if (u == null) return new RedirectView("/login");
+    public Object users(HttpSession session, HttpServletRequest request) {
+        User u = requireUser(session);
+        requireAdmin(u);
 
         List<User> allUsers = userService.get_all_users();
         String html = renderer.renderUsersPage(
@@ -282,7 +300,8 @@ public class WebController {
             userService.count_users_by_role(Role.DEVELOPER),
             userService.count_users_by_role(Role.MANAGER),
             (String) session.getAttribute("flashMessage"),
-            (String) session.getAttribute("flashType")
+            (String) session.getAttribute("flashType"),
+            csrfToken(request)
         );
         session.removeAttribute("flashMessage");
         session.removeAttribute("flashType");
@@ -292,37 +311,53 @@ public class WebController {
     }
 
     @PostMapping("/users")
-    public RedirectView createUser(@RequestParam("name") String name,
-                                   @RequestParam("email") String email,
+    public RedirectView createUser(@RequestParam("name") @NotBlank @Size(max = 100) String name,
+                                   @RequestParam("email") @NotBlank @Email String email,
                                    @RequestParam("role") Role role,
                                    HttpSession session) {
-        User u = currentUser(session);
-        if (u == null) return new RedirectView("/login");
+        User u = requireUser(session);
+        requireAdmin(u);
+        if (role == Role.ADMIN && !u.is_admin()) {
+            throw new AccessDeniedException("Only admins can create admin accounts");
+        }
         userService.create_user(name, email, role);
         return new RedirectView("/users");
     }
 
     @PostMapping("/users/{id}/delete")
-    public RedirectView deleteUser(@PathVariable int id, HttpSession session) {
-        User u = currentUser(session);
-        if (u == null) return new RedirectView("/login");
+    public RedirectView deleteUser(@PathVariable @Min(1) int id, HttpSession session) {
+        User u = requireUser(session);
+        requireAdmin(u);
+        if (u.get_id() == id) {
+            session.setAttribute("flashMessage", "You cannot delete your own account.");
+            session.setAttribute("flashType", "error");
+            return new RedirectView("/users");
+        }
+        User target = userService.get_user(id);
+        if (target != null && target.is_admin() && userService.count_users_by_role(Role.ADMIN) <= 1) {
+            session.setAttribute("flashMessage", "Cannot delete the last admin account.");
+            session.setAttribute("flashType", "error");
+            return new RedirectView("/users");
+        }
         userService.delete_user(id);
+        session.setAttribute("flashMessage", "User deleted.");
+        session.setAttribute("flashType", "success");
         return new RedirectView("/users");
     }
 
     @GetMapping("/sessions")
-    public Object sessions(HttpSession session) {
-        User u = currentUser(session);
-        if (u == null) return new RedirectView("/login");
+    public Object sessions(HttpSession session, HttpServletRequest request) {
+        User u = requireUser(session);
 
         String html = renderer.renderSessionsPage(
-            u, pomodoroService.get_all_pomodoros(),
-            pomodoroService.get_total_sessions(),
-            pomodoroService.get_total_focus_time_minutes(),
-            pomodoroService.get_active_days_count(),
-            pomodoroService.get_average_sessions_per_task(),
+            u, pomodoroService.get_all_pomodoros(u.get_id()),
+            pomodoroService.get_total_sessions(u.get_id()),
+            pomodoroService.get_total_focus_time_minutes(u.get_id()),
+            pomodoroService.get_active_days_count(u.get_id()),
+            pomodoroService.get_average_sessions_per_task(u.get_id()),
             (String) session.getAttribute("flashMessage"),
-            (String) session.getAttribute("flashType")
+            (String) session.getAttribute("flashType"),
+            csrfToken(request)
         );
         session.removeAttribute("flashMessage");
         session.removeAttribute("flashType");
@@ -332,17 +367,16 @@ public class WebController {
     }
 
     @PostMapping("/sessions/{id}/delete")
-    public RedirectView deleteSession(@PathVariable int id, HttpSession session) {
-        User u = currentUser(session);
-        if (u == null) return new RedirectView("/login");
-        pomodoroService.delete_pomodoro(id);
+    public RedirectView deleteSession(@PathVariable @Min(1) int id, HttpSession session) {
+        User u = requireUser(session);
+        requirePomodoroAccess(u, id);
+        pomodoroService.delete_pomodoro(id, u.get_id());
         return new RedirectView("/sessions");
     }
 
     @GetMapping("/reports")
-    public Object reports(HttpSession session) {
-        User u = currentUser(session);
-        if (u == null) return new RedirectView("/login");
+    public Object reports(HttpSession session, HttpServletRequest request) {
+        User u = requireUser(session);
 
         List<Task> allTasks = taskService.get_all_tasks(u.get_id());
         String html = renderer.renderReportsPage(
@@ -353,13 +387,14 @@ public class WebController {
             countStatus(allTasks, Status.IN_PROGRESS),
             countStatus(allTasks, Status.COMPLETED),
             countStatus(allTasks, Status.CANCELLED),
-            pomodoroService.get_total_sessions(),
-            pomodoroService.get_total_focus_time_minutes(),
-            pomodoroService.get_most_productive_task(),
-            userService.get_top_performers(5),
-            userService.get_average_completion_rate(),
+            pomodoroService.get_total_sessions(u.get_id()),
+            pomodoroService.get_total_focus_time_minutes(u.get_id()),
+            pomodoroService.get_most_productive_task(u.get_id()),
+            u.is_admin() ? userService.get_top_performers(5) : java.util.Collections.emptyList(),
+            u.is_admin() ? userService.get_average_completion_rate() : 0.0,
             (String) session.getAttribute("flashMessage"),
-            (String) session.getAttribute("flashType")
+            (String) session.getAttribute("flashType"),
+            csrfToken(request)
         );
         session.removeAttribute("flashMessage");
         session.removeAttribute("flashType");
@@ -369,16 +404,16 @@ public class WebController {
     }
 
     @GetMapping("/settings")
-    public Object settings(HttpSession session) {
-        User u = currentUser(session);
-        if (u == null) return new RedirectView("/login");
+    public Object settings(HttpSession session, HttpServletRequest request) {
+        User u = requireUser(session);
 
         AppSettings s = settingsService.getSettings();
         Role role = u.get_role();
         String html = renderer.renderSettingsPage(
-            u, s, role, visibleCountForRole(role), true,
+            u, s, role,
             (String) session.getAttribute("flashMessage"),
-            (String) session.getAttribute("flashType")
+            (String) session.getAttribute("flashType"),
+            csrfToken(request)
         );
         session.removeAttribute("flashMessage");
         session.removeAttribute("flashType");
@@ -388,17 +423,21 @@ public class WebController {
     }
 
     @PostMapping("/settings/theme")
-    public RedirectView setTheme(@RequestParam String theme, HttpSession session) {
-        if (currentUser(session) == null) return new RedirectView("/login");
+    public RedirectView setTheme(@RequestParam @NotBlank @Size(max = 20) String theme, HttpSession session) {
+        User u = requireUser(session);
+        requireAdmin(u);
         try {
-            settingsService.getSettings().setTheme(AppSettings.Theme.valueOf(theme));
-        } catch (IllegalArgumentException e) { /* ignore */ }
+            settingsService.getSettings().setTheme(AppSettings.Theme.valueOf(theme.toUpperCase()));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid theme: " + theme);
+        }
         return new RedirectView("/settings");
     }
 
     @PostMapping("/settings/default-duration")
-    public RedirectView setDefaultDuration(@RequestParam Integer minutes, HttpSession session) {
-        if (currentUser(session) == null) return new RedirectView("/login");
+    public RedirectView setDefaultDuration(@RequestParam @Min(1) @Max(180) Integer minutes, HttpSession session) {
+        User u = requireUser(session);
+        requireAdmin(u);
         if (minutes != null && minutes >= 1 && minutes <= 180) {
             settingsService.getSettings().setDefaultPomodoroDuration(minutes);
             pomodoroService.set_default_duration(minutes);
@@ -408,28 +447,32 @@ public class WebController {
 
     @PostMapping("/settings/notification-sound")
     public RedirectView setNotificationSound(@RequestParam("enabled") Boolean enabled, HttpSession session) {
-        if (currentUser(session) == null) return new RedirectView("/login");
+        User u = requireUser(session);
+        requireAdmin(u);
         settingsService.getSettings().setNotificationSound(enabled != null && enabled);
         return new RedirectView("/settings");
     }
 
     @PostMapping("/settings/auto-start")
     public RedirectView setAutoStart(@RequestParam("enabled") Boolean enabled, HttpSession session) {
-        if (currentUser(session) == null) return new RedirectView("/login");
+        User u = requireUser(session);
+        requireAdmin(u);
         settingsService.getSettings().setAutoStartNextSession(enabled != null && enabled);
         return new RedirectView("/settings");
     }
 
     @PostMapping("/settings/show-all-tasks")
     public RedirectView setShowAllTasks(@RequestParam("enabled") Boolean enabled, HttpSession session) {
-        if (currentUser(session) == null) return new RedirectView("/login");
+        User u = requireUser(session);
+        requireAdmin(u);
         settingsService.getSettings().setShowAllTasks(enabled != null && enabled);
         return new RedirectView("/settings");
     }
 
     @PostMapping("/settings/daily-focus-goal")
-    public RedirectView setDailyFocusGoal(@RequestParam Integer goal, HttpSession session) {
-        if (currentUser(session) == null) return new RedirectView("/login");
+    public RedirectView setDailyFocusGoal(@RequestParam @Min(1) Integer goal, HttpSession session) {
+        User u = requireUser(session);
+        requireAdmin(u);
         if (goal != null && goal > 0) {
             settingsService.getSettings().setDailyFocusGoal(goal);
         }
@@ -442,14 +485,5 @@ public class WebController {
         int c = 0;
         for (Task t : tasks) if (t.get_status() == status) c++;
         return c;
-    }
-
-    private int visibleCountForRole(Role role) {
-        return switch (role) {
-            case ADMIN -> 4;
-            case DEVELOPER -> 10;
-            case MANAGER -> 6;
-            default -> 2;
-        };
     }
 }
