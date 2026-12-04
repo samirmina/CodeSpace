@@ -77,7 +77,7 @@ src/Main.java
 .agents/
 .config/user-creator/*
 .config/
-.github/workflows/
+# .github/workflows/ tracked for CI
 user-creator/
 
 .behavior-mcp

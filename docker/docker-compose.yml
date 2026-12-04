@@ -33,10 +33,12 @@ services:
       DB_USER: ${DB_USER:?DB_USER is required}
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
       APP_DATA_DIR: /app/data
-    ports:
-      - "8080:8080"
+      DISPLAY: :99
+    environment:
+      - DISPLAY=${DISPLAY:-:99}
     volumes:
       - chronos_data:/app/data
+      - /tmp/.X11-unix:/tmp/.X11-unix
     networks:
       - chronos-network
 

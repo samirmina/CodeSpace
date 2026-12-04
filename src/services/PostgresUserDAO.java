@@ -4,6 +4,7 @@ import models.Role;
 import models.User;
 import org.springframework.stereotype.Component;
 
+
 import java.sql.*;
 import java.util.ArrayList;
 import java.util.List;
@@ -65,7 +66,6 @@ public class PostgresUserDAO {
                 user.set_created_at(rs.getTimestamp("created_at").toLocalDateTime());
                 user.set_last_active_at(rs.getTimestamp("updated_at").toLocalDateTime());
 
-                // Load assigned task IDs and completed count
                 loadUserTaskData(conn, user);
 
                 users.add(user);
@@ -89,7 +89,6 @@ public class PostgresUserDAO {
                     completedCount++;
                 }
             }
-            // Set completed count directly since assign_task doesn't increment it
             for (int i = 0; i < completedCount; i++) {
                 user.increment_completed_count();
             }
@@ -114,8 +113,7 @@ public class PostgresUserDAO {
                 );
                 user.set_created_at(rs.getTimestamp("created_at").toLocalDateTime());
                 user.set_last_active_at(rs.getTimestamp("updated_at").toLocalDateTime());
-                
-                // Load assigned task IDs and completed count
+
                 loadUserTaskData(conn, user);
 
                 return user;
