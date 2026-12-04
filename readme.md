@@ -17,7 +17,7 @@ Chronos is a Java 21 Pomodoro & Task Manager — a 100% Java back-end Spring Boo
 # Compile
 mvn compile
 
-# Run tests (155 tests)
+ # Run tests (158 tests)
 mvn test
 
 # Run Spring Boot web app (starts on http://localhost:8080)
@@ -124,5 +124,5 @@ Mermaid diagram sources (Draw.io compatible):
 
 ## Testing Status
 
-- Unit/model/service tests: **155 tests, 0 failures, 0 errors, BUILD SUCCESS** (`mvn test -o`).
-- Route smoke test (`@SpringBootTest`/MockMvc): **pending** — test-dependency wiring in offline environment blocked execution; draft preserved as `src/test/java/web/SmokeTest.java.backup` (not deleted).
+- Full suite: **158 tests, 0 failures, 0 errors, 0 skipped, BUILD SUCCESS** (`mvn test`).
+- Route smoke coverage: `test/web/SmokeTest.java` (`@WebMvcTest` slice) verifies `/login` (200) and `/timer` unauthenticated redirect (3xx).
